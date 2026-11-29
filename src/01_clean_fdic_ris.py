@@ -12,7 +12,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RAW_DIR = PROJECT_ROOT / "data" / "raw"
 OUTPUT_PATH = PROJECT_ROOT / "data" / "processed" / "fdic_ris_1990_2019.parquet"
@@ -117,8 +116,7 @@ def _quarter_files() -> list[Path]:
     files = [
         path
         for path in RAW_DIR.glob("ris*-csv/ris????/FTS*.CSV")
-        if (year := _period_year(path)) is not None
-        and START_YEAR <= year <= END_YEAR
+        if (year := _period_year(path)) is not None and START_YEAR <= year <= END_YEAR
     ]
     return sorted(files)
 
@@ -269,7 +267,12 @@ def _read_quarters(connection: sqlite3.Connection) -> tuple[int, int]:
 
 
 def _log_count(stage: str, frame: pd.DataFrame) -> None:
-    logging.info("%s: %s bank-year rows (%s banks)", stage, f"{len(frame):,}", f"{frame['cert'].nunique():,}")
+    logging.info(
+        "%s: %s bank-year rows (%s banks)",
+        stage,
+        f"{len(frame):,}",
+        f"{frame['cert'].nunique():,}",
+    )
 
 
 def _winsorize(series: pd.Series) -> pd.Series:
@@ -335,7 +338,9 @@ def main() -> None:
     reported_production = complete_quarters.loc[
         complete_quarters["production_ag_count"].eq(4)
     ].copy()
-    _log_count("After requiring reported production-ag loan volume", reported_production)
+    _log_count(
+        "After requiring reported production-ag loan volume", reported_production
+    )
 
     qualifying_banks = set(
         reported_production.loc[
@@ -345,12 +350,17 @@ def main() -> None:
     bank_eligible = reported_production.loc[
         reported_production["cert"].isin(qualifying_banks)
     ].copy()
-    _log_count("After requiring non-zero ag exposure at least once per bank", bank_eligible)
+    _log_count(
+        "After requiring non-zero ag exposure at least once per bank", bank_eligible
+    )
 
     positive_bank_years = bank_eligible.loc[
         bank_eligible["production_ag_volume"].gt(0)
     ].copy()
-    _log_count("After requiring non-zero production-ag exposure by bank-year", positive_bank_years)
+    _log_count(
+        "After requiring non-zero production-ag exposure by bank-year",
+        positive_bank_years,
+    )
 
     complete_status = positive_bank_years.loc[
         positive_bank_years["past_due_90_plus_count"].eq(4)
@@ -374,8 +384,7 @@ def main() -> None:
         complete_foreign_share["foreign_ag_sum"] / foreign_denominator
     )
     complete_foreign_share = complete_foreign_share.loc[
-        foreign_denominator.gt(0)
-        & complete_foreign_share["foreign_ag_share"].notna()
+        foreign_denominator.gt(0) & complete_foreign_share["foreign_ag_share"].notna()
     ].copy()
     _log_count("After requiring a reported foreign-loan share", complete_foreign_share)
 
@@ -400,9 +409,7 @@ def main() -> None:
         "delinquent_rate_pp": "delinquent_volume",
     }
     for rate_column, volume_column in rate_volume_pairs.items():
-        sample[rate_column] = (
-            sample[volume_column] / sample["outstanding_volume"] * 100
-        )
+        sample[rate_column] = sample[volume_column] / sample["outstanding_volume"] * 100
         sample[rate_column] = _winsorize(sample[rate_column])
 
     sample.loc[sample["farmland_ag_count"].ne(4), "farmland_ag_volume"] = np.nan
