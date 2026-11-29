@@ -11,6 +11,9 @@ dependencies:
   - seaborn>=0.13
   - scipy>=1.14
   - statsmodels>=0.14
+  - geopandas
+  - pyarrow
+  - rasterio
   # Development tools
   - jupyterlab
   - ipykernel
