@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "src" / "03_build_prism_weather.py"
 SPEC = importlib.util.spec_from_file_location("prism_weather", MODULE_PATH)
@@ -51,23 +52,48 @@ def test_degree_day_bins_include_lower_and_exclude_upper_thresholds():
 def test_seasonal_county_panel_keeps_march_for_alternate_window():
     monthly = pd.DataFrame(
         {
-            "fips": ["01001"] * 7,
-            "year": [2019] * 7,
-            "month": list(range(3, 10)),
-            "ag_grid_cells": [2] * 7,
-            "precipitation_mm": [float(month) for month in range(3, 10)],
-            "gdd_10_30": [float(month) for month in range(3, 10)],
-            "edd_30_60": [float(month) for month in range(3, 10)],
-            "tmax_mean_c": [float(month) for month in range(3, 10)],
-            "tmax_valid_cell_days": [2] * 7,
+            "fips": ["01001"] * 7 + ["01025"] * 7,
+            "year": [2019] * 14,
+            "month": list(range(3, 10)) * 2,
+            "ag_grid_cells": [2] * 7 + [0] * 7,
+            "precipitation_mm": [float(month) for month in range(3, 10)] + [np.nan] * 7,
+            "gdd_10_30": [float(month) for month in range(3, 10)] + [np.nan] * 7,
+            "edd_30_60": [float(month) for month in range(3, 10)] + [np.nan] * 7,
+            "tmax_mean_c": [float(month) for month in range(3, 10)] + [np.nan] * 7,
+            "tmax_valid_cell_days": [2] * 7 + [0] * 7,
         }
     )
 
-    seasonal = prism_weather._aggregate_county_seasons(monthly).set_index("season")
+    seasonal = prism_weather._aggregate_county_seasons(monthly).set_index(
+        ["fips", "season"]
+    )
 
-    assert seasonal.loc["apr_sep", "precipitation_mm"] == sum(range(4, 10))
-    assert seasonal.loc["mar_aug", "precipitation_mm"] == sum(range(3, 9))
-    assert seasonal.loc["mar_aug", "gdd_10_30"] == sum(range(3, 9))
+    assert seasonal.loc[("01001", "apr_sep"), "precipitation_mm"] == sum(range(4, 10))
+    assert seasonal.loc[("01001", "mar_aug"), "precipitation_mm"] == sum(range(3, 9))
+    assert seasonal.loc[("01001", "mar_aug"), "gdd_10_30"] == sum(range(3, 9))
+    assert pd.isna(seasonal.loc[("01025", "apr_sep"), "precipitation_mm"])
+    assert pd.isna(seasonal.loc[("01025", "apr_sep"), "gdd_10_30"])
+    assert pd.isna(seasonal.loc[("01025", "apr_sep"), "edd_30_60"])
+    assert pd.isna(seasonal.loc[("01025", "apr_sep"), "tmax_mean_c"])
+
+
+def test_seasonal_aggregation_rejects_missing_month_for_agricultural_county():
+    monthly = pd.DataFrame(
+        {
+            "fips": ["01001"] * 5,
+            "year": [2019] * 5,
+            "month": [4, 5, 6, 8, 9],
+            "ag_grid_cells": [1] * 5,
+            "precipitation_mm": [10.0] * 5,
+            "gdd_10_30": [5.0] * 5,
+            "edd_30_60": [1.0] * 5,
+            "tmax_mean_c": [20.0] * 5,
+            "tmax_valid_cell_days": [1] * 5,
+        }
+    )
+
+    with pytest.raises(ValueError, match="incomplete months"):
+        prism_weather._aggregate_county_seasons(monthly)
 
 
 def test_bank_weather_uses_gdp_exposure_weights():
@@ -97,3 +123,66 @@ def test_bank_weather_uses_gdp_exposure_weights():
     assert baseline["precipitation_mm"] == 175.0
     assert baseline["precipitation_mm_sq"] == 30_625.0
     assert baseline["gdd_10_30"] == 25.0
+
+
+def test_bank_weather_renormalizes_over_valid_weather_counties():
+    seasonal = pd.DataFrame(
+        {
+            "fips": ["01001", "01025", "01001", "01025"],
+            "year": [2019] * 4,
+            "season": ["apr_sep", "apr_sep", "mar_aug", "mar_aug"],
+            "precipitation_mm": [100.0, np.nan, 80.0, np.nan],
+            "gdd_10_30": [10.0, np.nan, 8.0, np.nan],
+            "edd_30_60": [1.0, np.nan, 0.5, np.nan],
+            "tmax_mean_c": [20.0, np.nan, 18.0, np.nan],
+        }
+    )
+    weights = pd.DataFrame(
+        {
+            "CERT": ["123", "123"],
+            "year": [2019, 2019],
+            "fips": ["01001", "01025"],
+            "g_ict": [0.25, 0.75],
+        }
+    )
+
+    bank = prism_weather._aggregate_bank_weather(seasonal, weights, 2019)
+    baseline = bank.loc[bank["season"].eq("apr_sep")].iloc[0]
+
+    assert baseline["precipitation_mm"] == 100.0
+    assert baseline["gdd_10_30"] == 10.0
+    assert baseline["edd_30_60"] == 1.0
+    assert baseline["tmax_mean_c"] == 20.0
+    assert baseline["precipitation_mm_sq"] == 10_000.0
+
+
+def test_bank_weather_stays_missing_when_all_counties_lack_weather():
+    seasonal = pd.DataFrame(
+        {
+            "fips": ["01025", "01025"],
+            "year": [2019, 2019],
+            "season": ["apr_sep", "mar_aug"],
+            "precipitation_mm": [np.nan, np.nan],
+            "gdd_10_30": [np.nan, np.nan],
+            "edd_30_60": [np.nan, np.nan],
+            "tmax_mean_c": [np.nan, np.nan],
+        }
+    )
+    weights = pd.DataFrame(
+        {
+            "CERT": ["123"],
+            "year": [2019],
+            "fips": ["01025"],
+            "g_ict": [1.0],
+        }
+    )
+
+    bank = prism_weather._aggregate_bank_weather(seasonal, weights, 2019)
+
+    assert (
+        bank[["precipitation_mm", "gdd_10_30", "edd_30_60", "tmax_mean_c"]]
+        .isna()
+        .all()
+        .all()
+    )
+    assert bank["precipitation_mm_sq"].isna().all()

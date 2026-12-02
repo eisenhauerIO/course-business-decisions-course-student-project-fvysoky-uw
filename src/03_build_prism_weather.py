@@ -615,9 +615,20 @@ def _aggregate_county_seasons(monthly: pd.DataFrame) -> pd.DataFrame:
     frames = []
     for season, months in SEASONS.items():
         subset = monthly.loc[monthly["month"].isin(months)].copy()
-        observed_months = subset.groupby(["fips", "year"])["month"].nunique()
-        if not observed_months.eq(len(months)).all():
-            raise ValueError(f"County-month panel is incomplete for season {season}.")
+        grouped = subset.groupby(["fips", "year"])
+        observed_months = grouped["month"].nunique()
+        row_counts = grouped.size()
+        agricultural_cells = grouped["ag_grid_cells"].first()
+        eligible = agricultural_cells.gt(0)
+        incomplete = eligible & (
+            observed_months.ne(len(months)) | row_counts.ne(len(months))
+        )
+        if incomplete.any():
+            missing = incomplete[incomplete].index.get_level_values("fips")[:10]
+            raise ValueError(
+                f"Season {season} has incomplete months for counties with "
+                f"agricultural cells: {', '.join(missing)}"
+            )
 
         subset["tmax_cell_day_total"] = (
             subset["tmax_mean_c"] * subset["tmax_valid_cell_days"]
@@ -641,17 +652,23 @@ def _aggregate_county_seasons(monthly: pd.DataFrame) -> pd.DataFrame:
         )
         seasonal = seasonal.drop(columns="tmax_cell_day_total")
         seasonal["season"] = season
-        if seasonal[["precipitation_mm", "gdd_10_30", "edd_30_60"]].isna().any().any():
-            missing = seasonal.loc[
-                seasonal[["precipitation_mm", "gdd_10_30", "edd_30_60"]]
-                .isna()
-                .any(axis=1),
-                "fips",
-            ].head(10)
+        weather_columns = [
+            "precipitation_mm",
+            "gdd_10_30",
+            "edd_30_60",
+            "tmax_mean_c",
+        ]
+        incomplete_weather = seasonal["ag_grid_cells"].gt(0) & seasonal[
+            weather_columns
+        ].isna().any(axis=1)
+        if incomplete_weather.any():
+            missing = seasonal.loc[incomplete_weather, "fips"].head(10)
             raise ValueError(
-                f"Season {season} has counties without complete agricultural "
-                f"weather data: {', '.join(missing)}"
+                f"Season {season} has counties with agricultural cells but "
+                f"incomplete weather data: {', '.join(missing)}"
             )
+        zero_cells = seasonal["ag_grid_cells"].eq(0)
+        seasonal.loc[zero_cells, weather_columns] = np.nan
         frames.append(seasonal)
     return pd.concat(frames, ignore_index=True)
 
@@ -679,21 +696,36 @@ def _aggregate_bank_weather(
             validate="many_to_one",
             indicator=True,
         )
-        missing = merged["_merge"].ne("both") | merged[
-            list(weather_columns)
-        ].isna().any(axis=1)
-        if missing.any():
-            rows = merged.loc[missing, ["CERT", "fips"]].head(10)
-            raise ValueError(
-                f"Missing {season} county weather for bank-county weights in {year}: "
-                f"{rows.to_dict(orient='records')}"
+        missing_records = merged["_merge"].ne("both")
+        if missing_records.any():
+            rows = merged.loc[missing_records, ["CERT", "fips"]].head(10)
+            logging.warning(
+                "%s bank-county rows have no %s county weather record in %s "
+                "and will be treated as missing weather; examples: %s",
+                int(missing_records.sum()),
+                season,
+                year,
+                rows.to_dict(orient="records"),
             )
+            merged.loc[missing_records, list(weather_columns)] = np.nan
 
+        weather_valid = merged[list(weather_columns)].notna().all(axis=1)
+        merged["observed_g_ict"] = merged["g_ict"].where(weather_valid, 0.0)
         for column in weather_columns:
-            merged[f"weighted_{column}"] = merged[column] * merged["g_ict"]
+            merged[f"weighted_{column}"] = merged[column] * merged["observed_g_ict"]
         bank = merged.groupby(["CERT", "year"], as_index=False).agg(
-            **{column: (f"weighted_{column}", "sum") for column in weather_columns}
+            observed_g_ict=("observed_g_ict", "sum"),
+            **{
+                column: (
+                    f"weighted_{column}",
+                    lambda values: values.sum(min_count=1),
+                )
+                for column in weather_columns
+            },
         )
+        for column in weather_columns:
+            bank[column] = bank[column] / bank["observed_g_ict"].replace(0, np.nan)
+        bank = bank.drop(columns="observed_g_ict")
         bank["precipitation_mm_sq"] = bank["precipitation_mm"] ** 2
         bank["season"] = season
         output_frames.append(bank)
