@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build bank-year-county branch-share and agricultural-GDP exposure weights."""
+"""Build bank-year-county SOD and agricultural-GDP exposure weights."""
 
 from __future__ import annotations
 
@@ -32,8 +32,10 @@ SOD_COLUMNS = (
     "UNINUMBR",
     "STALPBR",
     "STCNTYBR",
+    "BRSERTYP",
     "DEPSUMBR",
 )
+ELIGIBLE_BRANCH_TYPES = {11, 12, 24}
 CONTIGUOUS_STATE_FIPS = {
     "01",
     "04",
@@ -195,11 +197,26 @@ def _clean_sod_year(path: Path, year: int) -> pd.DataFrame:
 
     frame["CERT"] = _normalize_cert(frame["CERT"])
     frame["fips"] = _normalize_fips(frame["STCNTYBR"])
+    raw_branch_types = frame["BRSERTYP"]
+    branch_types = pd.to_numeric(raw_branch_types, errors="coerce")
+    invalid_branch_types = raw_branch_types.notna() & (
+        branch_types.isna() | branch_types.mod(1).ne(0)
+    )
+    if branch_types.isna().any() or invalid_branch_types.any():
+        raise ValueError(f"{path} contains missing or invalid BRSERTYP values.")
+    frame["BRSERTYP"] = branch_types.astype("int64")
     raw_deposits = frame["DEPSUMBR"]
     frame["DEPSUMBR"] = pd.to_numeric(raw_deposits, errors="coerce")
     invalid_deposits = raw_deposits.notna() & frame["DEPSUMBR"].isna()
     if invalid_deposits.any():
         raise ValueError(f"{path} contains non-numeric DEPSUMBR values.")
+
+    frame = frame.loc[frame["BRSERTYP"].isin(ELIGIBLE_BRANCH_TYPES)].copy()
+    if frame.empty:
+        raise ValueError(
+            f"{path} contains no branches with an eligible BRSERTYP "
+            f"({', '.join(map(str, sorted(ELIGIBLE_BRANCH_TYPES)))})"
+        )
 
     contiguous = _valid_contiguous_county(frame["fips"])
     frame = frame.loc[contiguous].copy()
@@ -270,13 +287,25 @@ def _build_weights(annual: pd.DataFrame, county_gdp: pd.DataFrame) -> pd.DataFra
     weights["g_ict"] = weights["g_ict"].fillna(weights["p_ict"])
     weights["g_ict_branch_share_fallback"] = no_usable_gdp
 
+    product_weights = weights["p_ict"] * weights["g_ict"]
+    product_totals = product_weights.groupby(
+        [weights["CERT"], weights["year"]]
+    ).transform("sum")
+    weights["w_ict"] = product_weights / product_totals
+    weights["w_ict"] = weights["w_ict"].where(~no_usable_gdp, weights["p_ict"])
+
     p_sums = weights.groupby(["CERT", "year"])["p_ict"].sum()
     g_sums = weights.groupby(["CERT", "year"])["g_ict"].sum()
+    w_sums = weights.groupby(["CERT", "year"])["w_ict"].sum()
     if not np.allclose(p_sums.to_numpy(), 1.0, atol=1e-10, rtol=0):
         raise ValueError("Branch-share weights do not sum to 1 for every bank-year.")
     if not np.allclose(g_sums.to_numpy(), 1.0, atol=1e-10, rtol=0):
         raise ValueError(
             "Agricultural-GDP weights do not sum to 1 for every bank-year."
+        )
+    if not np.allclose(w_sums.to_numpy(), 1.0, atol=1e-10, rtol=0):
+        raise ValueError(
+            "Combined exposure weights do not sum to 1 for every bank-year."
         )
 
     missing_gdp = weights["ag_gdp_mean_2001_2019"].isna().sum()
@@ -333,11 +362,6 @@ def main() -> None:
 
     county_gdp = _clean_bea()
     annual = _load_sod()
-    logging.warning(
-        "SOD files contain no branch-classification field; all contiguous-state "
-        "branch records are retained rather than filtering the three office types "
-        "used in the paper."
-    )
     annual = _backfill_pre_sod_years(annual)
     weights = _build_weights(annual, county_gdp)
     matched, ris_count, rate = _match_rate(weights)
@@ -354,6 +378,7 @@ def main() -> None:
                 "ag_gdp_mean_2001_2019",
                 "p_ict",
                 "g_ict",
+                "w_ict",
                 "g_ict_branch_share_fallback",
             ]
         ],

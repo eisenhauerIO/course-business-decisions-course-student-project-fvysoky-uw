@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+import pyarrow.parquet as pq
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_DIR = PROJECT_ROOT / "data" / "raw" / "sod"
@@ -31,6 +32,7 @@ FIELDS = (
     "UNINUMBR",
     "STALPBR",
     "STCNTYBR",
+    "BRSERTYP",
     "DEPSUMBR",
 )
 
@@ -136,8 +138,17 @@ def _fetch_year(year: int) -> pd.DataFrame:
 def _download_year(year: int) -> None:
     output_path = OUTPUT_DIR / f"sod_{year}.parquet"
     if output_path.exists():
-        logging.info("Year %s already exists; skipping %s", year, output_path)
-        return
+        existing_fields = set(pq.read_schema(output_path).names)
+        missing_fields = set(FIELDS) - existing_fields
+        if not missing_fields:
+            logging.info("Year %s already exists; skipping %s", year, output_path)
+            return
+        logging.info(
+            "Year %s exists but is missing fields %s; refreshing %s",
+            year,
+            ", ".join(sorted(missing_fields)),
+            output_path,
+        )
 
     frame = _fetch_year(year)
     temporary_path: Path | None = None
