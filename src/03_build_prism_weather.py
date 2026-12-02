@@ -46,10 +46,12 @@ COUNTY_URL = "https://www2.census.gov/geo/tiger/TIGER2019/COUNTY/tl_2019_us_coun
 
 START_YEAR = 1990
 END_YEAR = 2019
-MONTHS_TO_PROCESS = tuple(range(3, 10))
+MONTHS_TO_PROCESS = tuple(range(1, 13))
 SEASONS = {
+    "jan_dec": tuple(range(1, 13)),
     "apr_sep": tuple(range(4, 10)),
-    "mar_aug": tuple(range(3, 9)),
+    "jul_sep": tuple(range(7, 10)),
+    "jan_mar": tuple(range(1, 4)),
 }
 AGRICULTURE_NLCD_CODES = (71, 81, 82)
 CONTIGUOUS_STATE_FIPS = {
@@ -372,26 +374,24 @@ def _temperature_samples(
     before_sunrise = times < MINIMUM_HOUR
     daytime = (times >= MINIMUM_HOUR) & (times < MAXIMUM_HOUR)
     after_maximum = times >= MAXIMUM_HOUR
+    before_sunrise_u = (times[before_sunrise] + 9) / 15
+    daytime_u = (times[daytime] - MINIMUM_HOUR) / (MAXIMUM_HOUR - MINIMUM_HOUR)
+    after_maximum_u = (times[after_maximum] - MAXIMUM_HOUR) / 15
     return (
         (
             current_tmin,
             previous_tmax,
-            np.cos(np.pi / 2 * (times[before_sunrise] + 9) / 15),
+            0.5 * (1 + np.cos(np.pi * before_sunrise_u)),
         ),
         (
             current_tmin,
             current_tmax,
-            np.sin(
-                np.pi
-                / 2
-                * (times[daytime] - MINIMUM_HOUR)
-                / (MAXIMUM_HOUR - MINIMUM_HOUR)
-            ),
+            0.5 * (1 - np.cos(np.pi * daytime_u)),
         ),
         (
             next_tmin,
             current_tmax,
-            np.cos(np.pi / 2 * (times[after_maximum] - MAXIMUM_HOUR) / 15),
+            0.5 * (1 + np.cos(np.pi * after_maximum_u)),
         ),
     )
 
@@ -404,8 +404,8 @@ def _degree_days_from_samples(
     edd = np.zeros(cell_count, dtype=np.float64)
     for temperatures in samples:
         bins = np.floor(temperatures)
-        gdd_bins = np.where((bins >= 10) & (bins < 30), bins - 9, 0)
-        edd_bins = np.where((bins >= 30) & (bins < 60), bins - 29, 0)
+        gdd_bins = np.where(bins >= 10, np.minimum(bins, 29) - 9, 0)
+        edd_bins = np.where(bins >= 30, np.minimum(bins, 59) - 29, 0)
         gdd += gdd_bins.sum(axis=1) / SAMPLES_PER_DAY
         edd += edd_bins.sum(axis=1) / SAMPLES_PER_DAY
     return gdd, edd
@@ -710,11 +710,11 @@ def _aggregate_bank_weather(
             merged.loc[missing_records, list(weather_columns)] = np.nan
 
         weather_valid = merged[list(weather_columns)].notna().all(axis=1)
-        merged["observed_g_ict"] = merged["g_ict"].where(weather_valid, 0.0)
+        merged["observed_w_ict"] = merged["w_ict"].where(weather_valid, 0.0)
         for column in weather_columns:
-            merged[f"weighted_{column}"] = merged[column] * merged["observed_g_ict"]
+            merged[f"weighted_{column}"] = merged[column] * merged["observed_w_ict"]
         bank = merged.groupby(["CERT", "year"], as_index=False).agg(
-            observed_g_ict=("observed_g_ict", "sum"),
+            observed_w_ict=("observed_w_ict", "sum"),
             **{
                 column: (
                     f"weighted_{column}",
@@ -724,8 +724,8 @@ def _aggregate_bank_weather(
             },
         )
         for column in weather_columns:
-            bank[column] = bank[column] / bank["observed_g_ict"].replace(0, np.nan)
-        bank = bank.drop(columns="observed_g_ict")
+            bank[column] = bank[column] / bank["observed_w_ict"].replace(0, np.nan)
+        bank = bank.drop(columns="observed_w_ict")
         bank["precipitation_mm_sq"] = bank["precipitation_mm"] ** 2
         bank["season"] = season
         output_frames.append(bank)
@@ -747,7 +747,19 @@ def _normalize_fips(values: pd.Series) -> pd.Series:
 def _load_weights(path: Path) -> pd.DataFrame:
     if not path.exists():
         raise FileNotFoundError(f"Missing Stage 2b bank-county weights: {path}")
-    weights = pd.read_parquet(path, columns=["CERT", "year", "fips", "g_ict"])
+    weights = pd.read_parquet(path)
+    if "w_ict" in weights:
+        weight_column = "w_ict"
+    elif "p_ict" in weights:
+        weight_column = "p_ict"
+        logging.warning(
+            "Stage 2b weights have no w_ict column; using p_ict branch-share weights."
+        )
+    else:
+        raise ValueError("Bank-county weights must contain w_ict or p_ict.")
+    weights = weights.loc[:, ["CERT", "year", "fips", weight_column]].rename(
+        columns={weight_column: "w_ict"}
+    )
     weights["CERT"] = (
         weights["CERT"]
         .astype("string")
@@ -758,15 +770,17 @@ def _load_weights(path: Path) -> pd.DataFrame:
         raise ValueError("Bank-county weights contain missing CERT identifiers.")
     weights["fips"] = _normalize_fips(weights["fips"])
     weights["year"] = pd.to_numeric(weights["year"], errors="raise").astype(int)
-    weights["g_ict"] = pd.to_numeric(weights["g_ict"], errors="raise")
-    if weights["g_ict"].isna().any() or weights["g_ict"].lt(0).any():
-        raise ValueError("GDP exposure weights contain missing or negative values.")
+    weights["w_ict"] = pd.to_numeric(weights["w_ict"], errors="raise")
+    if weights["w_ict"].isna().any() or weights["w_ict"].lt(0).any():
+        raise ValueError(
+            "Bank-county exposure weights contain missing or negative values."
+        )
     if weights.duplicated(["CERT", "year", "fips"]).any():
         raise ValueError("Bank-county weights contain duplicate bank-year-county rows.")
 
-    sums = weights.groupby(["CERT", "year"])["g_ict"].sum()
+    sums = weights.groupby(["CERT", "year"])["w_ict"].sum()
     if not np.allclose(sums.to_numpy(), 1.0, atol=1e-10, rtol=0):
-        raise ValueError("GDP exposure weights do not sum to one for every bank-year.")
+        raise ValueError("Exposure weights do not sum to one for every bank-year.")
     return weights
 
 
