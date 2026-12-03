@@ -24,6 +24,7 @@ RAW_COLUMNS = {
     "REPDTE",
     "ASSET",
     "DEP",
+    "LNLSNET",
     "LNAG",
     "LNAGDOM",
     "LNAGFOR",
@@ -50,6 +51,7 @@ QUARTER_TABLE_COLUMNS = [
     "quarter",
     "assets",
     "deposits",
+    "net_loans",
     "production_ag",
     "domestic_ag",
     "foreign_ag",
@@ -67,6 +69,7 @@ SELECT
     COUNT(DISTINCT quarter) AS quarter_count,
     SUM(CASE WHEN assets IS NOT NULL THEN 1 ELSE 0 END) AS assets_count,
     SUM(CASE WHEN deposits IS NOT NULL THEN 1 ELSE 0 END) AS deposits_count,
+    SUM(CASE WHEN net_loans IS NOT NULL THEN 1 ELSE 0 END) AS net_loans_count,
     SUM(CASE WHEN production_ag IS NOT NULL THEN 1 ELSE 0 END) AS production_ag_count,
     SUM(CASE WHEN farmland_ag IS NOT NULL THEN 1 ELSE 0 END) AS farmland_ag_count,
     SUM(CASE WHEN domestic_ag IS NOT NULL THEN 1 ELSE 0 END) AS domestic_ag_count,
@@ -76,6 +79,7 @@ SELECT
     SUM(CASE WHEN nonaccrual IS NOT NULL THEN 1 ELSE 0 END) AS nonaccrual_count,
     AVG(assets) AS assets,
     AVG(deposits) AS deposits,
+    AVG(net_loans) AS net_loans_volume,
     AVG(production_ag) AS production_ag_volume,
     AVG(farmland_ag) AS farmland_ag_volume,
     AVG(domestic_ag) AS domestic_ag_volume,
@@ -166,6 +170,7 @@ def _read_quarters(connection: sqlite3.Connection) -> tuple[int, int]:
             quarter INTEGER NOT NULL,
             assets REAL,
             deposits REAL,
+            net_loans REAL,
             production_ag REAL,
             domestic_ag REAL,
             foreign_ag REAL,
@@ -231,6 +236,7 @@ def _read_quarters(connection: sqlite3.Connection) -> tuple[int, int]:
                     "quarter": dates.dt.quarter.astype("int8"),
                     "assets": chunk["ASSET"],
                     "deposits": chunk["DEP"],
+                    "net_loans": chunk["LNLSNET"],
                     "production_ag": chunk["LNAG"],
                     "domestic_ag": domestic,
                     "foreign_ag": foreign,
@@ -415,6 +421,7 @@ def main() -> None:
     sample.loc[sample["farmland_ag_count"].ne(4), "farmland_ag_volume"] = np.nan
     sample.loc[sample["assets_count"].ne(4), "assets"] = np.nan
     sample.loc[sample["deposits_count"].ne(4), "deposits"] = np.nan
+    sample.loc[sample["net_loans_count"].ne(4), "net_loans_volume"] = np.nan
     sample["table1_foreign_share_lt_0_1"] = sample["foreign_ag_share"].lt(0.10)
 
     table1_sample = sample.loc[sample["table1_foreign_share_lt_0_1"]].copy()
@@ -426,6 +433,7 @@ def main() -> None:
         "year",
         "assets",
         "deposits",
+        "net_loans_volume",
         "production_ag_volume",
         "farmland_ag_volume",
         "domestic_ag_volume",

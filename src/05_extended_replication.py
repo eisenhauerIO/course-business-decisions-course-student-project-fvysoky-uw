@@ -30,6 +30,7 @@ SEASONS = ("jan_dec", "jul_sep", "jan_mar")
 WEATHER_COLUMNS = ("gdd_10_30", "edd_30_60", "precipitation_mm")
 TMAX_COLUMNS = ("precipitation_mm", "tmax_mean_c", "tmax_squared_mean_c2")
 SPLINE_COLUMNS = ("year_spline_1", "year_spline_2", "year_spline_3")
+REGIONAL_WEATHER_COLUMNS = tuple(dict.fromkeys((*WEATHER_COLUMNS, *TMAX_COLUMNS)))
 SPECIFICATION_LAGS = {
     1: (0,),
     2: (1,),
@@ -37,6 +38,110 @@ SPECIFICATION_LAGS = {
     4: (0, 1),
     5: (1, 2),
     6: (0, 1, 2),
+}
+CONTIGUOUS_STATE_FIPS = {
+    "01",
+    "04",
+    "05",
+    "06",
+    "08",
+    "09",
+    "10",
+    "12",
+    "13",
+    "16",
+    "17",
+    "18",
+    "19",
+    "20",
+    "21",
+    "22",
+    "23",
+    "24",
+    "25",
+    "26",
+    "27",
+    "28",
+    "29",
+    "30",
+    "31",
+    "32",
+    "33",
+    "34",
+    "35",
+    "36",
+    "37",
+    "38",
+    "39",
+    "40",
+    "41",
+    "42",
+    "44",
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51",
+    "53",
+    "54",
+    "55",
+    "56",
+}
+CLIMATE_HUB_SEASONS = {
+    "16": "jan_dec",
+    "41": "jan_dec",
+    "53": "jan_dec",
+    "04": "jan_mar",
+    "06": "jan_mar",
+    "32": "jan_mar",
+    "35": "jan_mar",
+    "49": "jan_mar",
+}
+TABLE3_PUBLISHED = {
+    (1, "edd_30_60"): (0.050, 0.075, ""),
+    (1, "gdd_10_30"): (-0.017, 0.024, ""),
+    (2, "edd_30_60_lag1"): (-0.032, 0.075, ""),
+    (2, "gdd_10_30_lag1"): (0.042, 0.026, ""),
+    (3, "edd_30_60_lag2"): (-0.089, 0.073, ""),
+    (3, "gdd_10_30_lag2"): (0.067, 0.019, "***"),
+    (4, "edd_30_60"): (0.053, 0.075, ""),
+    (4, "gdd_10_30"): (-0.016, 0.023, ""),
+    (4, "edd_30_60_lag1"): (-0.040, 0.076, ""),
+    (4, "gdd_10_30_lag1"): (0.045, 0.025, "*"),
+    (5, "edd_30_60_lag1"): (-0.031, 0.073, ""),
+    (5, "gdd_10_30_lag1"): (0.046, 0.026, "*"),
+    (5, "edd_30_60_lag2"): (-0.073, 0.075, ""),
+    (5, "gdd_10_30_lag2"): (0.067, 0.018, "***"),
+    (6, "edd_30_60"): (0.044, 0.076, ""),
+    (6, "gdd_10_30"): (-0.012, 0.024, ""),
+    (6, "edd_30_60_lag1"): (-0.037, 0.073, ""),
+    (6, "gdd_10_30_lag1"): (0.049, 0.025, "*"),
+    (6, "edd_30_60_lag2"): (-0.073, 0.073, ""),
+    (6, "gdd_10_30_lag2"): (0.067, 0.019, "***"),
+}
+TABLE4_PUBLISHED = {
+    (1, "tmax_mean_c"): (-1.934, 4.981, ""),
+    (1, "tmax_squared_mean_c2"): (0.020, 0.096, ""),
+    (2, "tmax_mean_c_lag1"): (8.167, 6.586, ""),
+    (2, "tmax_squared_mean_c2_lag1"): (-0.118, 0.127, ""),
+    (3, "tmax_mean_c_lag2"): (10.121, 4.476, "**"),
+    (3, "tmax_squared_mean_c2_lag2"): (-0.140, 0.086, ""),
+    (4, "tmax_mean_c"): (-4.555, 4.720, ""),
+    (4, "tmax_squared_mean_c2"): (0.066, 0.091, ""),
+    (4, "tmax_mean_c_lag1"): (9.251, 6.391, ""),
+    (4, "tmax_squared_mean_c2_lag1"): (-0.135, 0.124, ""),
+    (5, "tmax_mean_c_lag1"): (6.356, 6.351, ""),
+    (5, "tmax_squared_mean_c2_lag1"): (-0.083, 0.124, ""),
+    (5, "tmax_mean_c_lag2"): (8.742, 4.523, "*"),
+    (5, "tmax_squared_mean_c2_lag2"): (-0.115, 0.090, ""),
+    (6, "tmax_mean_c"): (-4.226, 4.601, ""),
+    (6, "tmax_squared_mean_c2"): (0.062, 0.087, ""),
+    (6, "tmax_mean_c_lag1"): (7.337, 6.159, ""),
+    (6, "tmax_squared_mean_c2_lag1"): (-0.098, 0.121, ""),
+    (6, "tmax_mean_c_lag2"): (8.875, 4.403, "*"),
+    (6, "tmax_squared_mean_c2_lag2"): (-0.118, 0.089, ""),
 }
 TABLE5_REFERENCE = {
     "full_sample": {
@@ -119,7 +224,14 @@ def _load_inputs() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFra
             f"Analysis panel is missing columns: "
             f"{sorted(required_panel - set(panel.columns))}"
         )
-    panel = panel.loc[:, sorted(required_panel)].copy()
+    optional_panel = {
+        "production_ag_volume",
+        "farmland_ag_volume",
+        "net_loans_volume",
+    }
+    panel = panel.loc[
+        :, sorted(required_panel | (optional_panel & set(panel.columns)))
+    ].copy()
     panel["CERT"] = _normalize_cert(panel["CERT"])
     panel["year"] = pd.to_numeric(panel["year"], errors="raise").astype("int16")
     _validate_unique(panel, ["CERT", "year"], "Analysis panel")
@@ -144,6 +256,8 @@ def _load_inputs() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFra
         "year",
         "season",
         "precipitation_mm",
+        "gdd_10_30",
+        "edd_30_60",
         "tmax_mean_c",
     }
     if required_county - set(county_weather.columns):
@@ -163,25 +277,58 @@ def _load_inputs() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFra
     )
 
     weights = pd.read_parquet(WEIGHTS_PATH)
-    weight_column = "w_ict" if "w_ict" in weights else "p_ict"
-    if weight_column not in weights:
-        raise ValueError("Bank-county weights must contain w_ict or p_ict.")
-    weights = weights.loc[:, ["CERT", "year", "fips", weight_column]].rename(
-        columns={weight_column: "exposure_weight"}
+    weights = _resolve_exposure_weights(weights)
+    return panel, bank_weather, county_weather, weights
+
+
+def _county_hub_season(fips: str) -> str:
+    state_fips = fips[:2]
+    if state_fips not in CONTIGUOUS_STATE_FIPS:
+        raise ValueError(f"County FIPS {fips} is not in the contiguous 48 states.")
+    return CLIMATE_HUB_SEASONS.get(state_fips, "jul_sep")
+
+
+def _select_climate_hub_weather(county_weather: pd.DataFrame) -> pd.DataFrame:
+    county = county_weather.copy()
+    county["hub_season"] = county["fips"].map(_county_hub_season)
+    selected = county.loc[county["season"].eq(county["hub_season"])].copy()
+    _validate_unique(
+        selected, ["fips", "year"], "County weather selected by Climate Hub"
     )
-    weights["CERT"] = _normalize_cert(weights["CERT"])
-    weights["year"] = pd.to_numeric(weights["year"], errors="raise").astype("int16")
-    weights["fips"] = weights["fips"].astype("string").str.strip().str.zfill(5)
-    weights["exposure_weight"] = pd.to_numeric(
-        weights["exposure_weight"], errors="raise"
+    return selected.drop(columns="hub_season")
+
+
+def _resolve_exposure_weights(weights: pd.DataFrame) -> pd.DataFrame:
+    if "w_ict" not in weights and "p_ict" not in weights:
+        raise ValueError("Bank-county weights must contain w_ict or p_ict.")
+    columns = ["CERT", "year", "fips"]
+    if "w_ict" in weights:
+        columns.append("w_ict")
+    if "p_ict" in weights:
+        columns.append("p_ict")
+    resolved = weights.loc[:, columns].copy()
+    if "w_ict" in resolved:
+        resolved["exposure_weight"] = pd.to_numeric(resolved["w_ict"], errors="raise")
+        if "p_ict" in resolved:
+            resolved["exposure_weight"] = resolved["exposure_weight"].combine_first(
+                pd.to_numeric(resolved["p_ict"], errors="raise")
+            )
+    else:
+        resolved["exposure_weight"] = pd.to_numeric(resolved["p_ict"], errors="raise")
+    resolved = resolved.drop(columns=["w_ict", "p_ict"], errors="ignore")
+    resolved["CERT"] = _normalize_cert(resolved["CERT"])
+    resolved["year"] = pd.to_numeric(resolved["year"], errors="raise").astype("int16")
+    resolved["fips"] = resolved["fips"].astype("string").str.strip().str.zfill(5)
+    resolved["exposure_weight"] = pd.to_numeric(
+        resolved["exposure_weight"], errors="raise"
     )
     if (
-        weights["exposure_weight"].isna().any()
-        or weights["exposure_weight"].lt(0).any()
+        resolved["exposure_weight"].isna().any()
+        or resolved["exposure_weight"].lt(0).any()
     ):
         raise ValueError("Bank-county weights contain missing or negative values.")
-    _validate_unique(weights, ["CERT", "year", "fips"], "Bank-county weights")
-    return panel, bank_weather, county_weather, weights
+    _validate_unique(resolved, ["CERT", "year", "fips"], "Bank-county weights")
+    return resolved
 
 
 def _attach_weather_period(
@@ -302,13 +449,17 @@ def _fit(frame: pd.DataFrame, terms: list[str], result_label: str) -> pd.DataFra
 
 
 def _aggregate_county_weather(
-    county: pd.DataFrame, weights: pd.DataFrame
+    county: pd.DataFrame,
+    weights: pd.DataFrame,
+    *,
+    group_by_season: bool = True,
+    additional_weather_columns: tuple[str, ...] = (),
 ) -> pd.DataFrame:
     county = county.copy()
     county["tmax_squared_mean_c2"] = county["tmax_mean_c"] ** 2
-    weather_columns = list(TMAX_COLUMNS)
+    weather_columns = list(dict.fromkeys((*TMAX_COLUMNS, *additional_weather_columns)))
     merged = weights.merge(
-        county[["fips", "year", "season", *weather_columns]],
+        county[["fips", "year", *weather_columns]],
         on=["fips", "year"],
         how="left",
         validate="many_to_one",
@@ -317,7 +468,12 @@ def _aggregate_county_weather(
     merged["observed_weight"] = merged["exposure_weight"].where(valid, 0.0)
     for column in weather_columns:
         merged[f"weighted_{column}"] = merged[column] * merged["observed_weight"]
-    bank = merged.groupby(["CERT", "year", "season"], as_index=False).agg(
+    group_columns = ["CERT", "year"]
+    if group_by_season:
+        group_columns.append("season")
+        # Uniform-season sensitivity passes one seasonal slice at a time.
+        merged["season"] = county["season"].iloc[0]
+    bank = merged.groupby(group_columns, as_index=False).agg(
         observed_weight=("observed_weight", "sum"),
         **{
             f"weighted_{column}": (f"weighted_{column}", "sum")
@@ -328,7 +484,7 @@ def _aggregate_county_weather(
         bank[column] = bank[f"weighted_{column}"] / bank["observed_weight"].replace(
             0, np.nan
         )
-    return bank[["CERT", "year", "season", *weather_columns]]
+    return bank[[*group_columns, *weather_columns]]
 
 
 def _season_sensitivity(
@@ -398,6 +554,92 @@ def _season_sensitivity(
     )
 
 
+def _published_columns(
+    results: pd.DataFrame,
+    published: dict[tuple[int, str], tuple[float, float, str]],
+) -> pd.DataFrame:
+    result = results.copy()
+    references = [
+        published.get((row.model, row.term), (np.nan, np.nan, ""))
+        for row in result.itertuples()
+    ]
+    result["published_estimate"] = [reference[0] for reference in references]
+    result["published_std_error"] = [reference[1] for reference in references]
+    result["published_stars"] = [reference[2] for reference in references]
+    result["published_n"] = result["model"].map(
+        {
+            1: 167_141,
+            2: 164_632,
+            3: 162_154,
+            4: 164_632,
+            5: 162_154,
+            6: 162_154,
+        }
+    )
+    return result
+
+
+def _climate_hub_table_results(
+    panel: pd.DataFrame,
+    county_weather: pd.DataFrame,
+    weights: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    selected_county_weather = _select_climate_hub_weather(county_weather)
+    bank_weather = _aggregate_county_weather(
+        selected_county_weather,
+        weights,
+        group_by_season=False,
+        additional_weather_columns=WEATHER_COLUMNS,
+    )
+    weather_columns = list(REGIONAL_WEATHER_COLUMNS)
+    bank_weather["weather_complete"] = bank_weather[weather_columns].notna().all(axis=1)
+    heat_panel = panel.merge(
+        bank_weather[["CERT", "year", *weather_columns, "weather_complete"]],
+        on=["CERT", "year"],
+        how="left",
+        validate="one_to_one",
+        suffixes=("", "_hub"),
+    )
+    heat_panel["weather_complete"] = heat_panel["weather_complete_hub"].eq(True)
+    heat_panel = heat_panel.drop(columns="weather_complete_hub")
+    heat_panel = _attach_weather_lags(heat_panel, bank_weather)
+    tmax_panel = heat_panel.copy()
+
+    heat_results = []
+    tmax_results = []
+    for model, lags in SPECIFICATION_LAGS.items():
+        heat_model = _add_precipitation_squares(heat_panel, lags)
+        heat_fit = _fit(
+            heat_model,
+            _weather_terms(lags),
+            f"table3_model_{model}",
+        )
+        heat_fit["table"] = "Table 3"
+        heat_fit["model"] = model
+        heat_fit["season_assignment"] = "USDA Climate Hub county-level seasons"
+        heat_results.append(heat_fit)
+
+        tmax_model = _add_precipitation_squares(tmax_panel, lags)
+        tmax_fit = _fit(
+            tmax_model,
+            _tmax_terms(lags),
+            f"table4_model_{model}",
+        )
+        tmax_fit["table"] = "Table 4"
+        tmax_fit["model"] = model
+        tmax_fit["season_assignment"] = "USDA Climate Hub county-level seasons"
+        tmax_results.append(tmax_fit)
+
+    return (
+        _published_columns(
+            pd.concat(heat_results, ignore_index=True), TABLE3_PUBLISHED
+        ),
+        _published_columns(
+            pd.concat(tmax_results, ignore_index=True), TABLE4_PUBLISHED
+        ),
+    )
+
+
 def _table5_results(
     panel: pd.DataFrame, bank_weather: pd.DataFrame, weights: pd.DataFrame
 ) -> pd.DataFrame:
@@ -447,6 +689,92 @@ def _table5_results(
         )
         rows.append(tidy)
     return pd.concat(rows, ignore_index=True)
+
+
+def _figure5_results(panel: pd.DataFrame, bank_weather: pd.DataFrame) -> pd.DataFrame:
+    required = {
+        "production_ag_volume",
+        "farmland_ag_volume",
+        "net_loans_volume",
+    }
+    missing = required - set(panel.columns)
+    if missing:
+        raise ValueError(
+            "Figure 5 requires annual agricultural loans and net loans; "
+            f"missing {sorted(missing)}."
+        )
+
+    bank_specialization = _specialization_terciles(panel)
+    weather = bank_weather.loc[
+        bank_weather["season"].eq("jan_dec"), ["CERT", "year", *WEATHER_COLUMNS]
+    ].copy()
+    model_panel = panel.merge(
+        bank_specialization, on="CERT", how="inner", validate="many_to_one"
+    )
+    model_panel = model_panel.merge(
+        weather, on=["CERT", "year"], how="left", validate="one_to_one"
+    )
+    model_panel["weather_complete"] = (
+        model_panel[list(WEATHER_COLUMNS)].notna().all(axis=1)
+    )
+    model_panel = _attach_weather_lags(model_panel, weather)
+    model_panel = _add_precipitation_squares(model_panel, (1, 2))
+    terms = [
+        "edd_30_60_lag1",
+        "gdd_10_30_lag1",
+        "edd_30_60_lag2",
+        "gdd_10_30_lag2",
+        "precipitation_mm_lag1",
+        "precipitation_mm_sq_lag1",
+        "precipitation_mm_lag2",
+        "precipitation_mm_sq_lag2",
+    ]
+
+    rows = []
+    for tercile in ("Low", "Middle", "High"):
+        sample = model_panel.loc[
+            model_panel["specialization_tercile"].eq(tercile)
+        ].copy()
+        result = _fit(sample, terms, f"figure5_specialization_{tercile.lower()}")
+        result = result.loc[
+            result["term"].isin(
+                [
+                    "edd_30_60_lag1",
+                    "gdd_10_30_lag1",
+                    "edd_30_60_lag2",
+                    "gdd_10_30_lag2",
+                ]
+            )
+        ].copy()
+        result["specialization_tercile"] = tercile
+        result["bank_count"] = sample["CERT"].nunique()
+        result["mean_ag_specialization"] = sample["ag_specialization"].mean()
+        result["comparison_scope"] = (
+            "Coefficient heterogeneity; temperature-bin marginal response not available"
+        )
+        rows.append(result)
+    return pd.concat(rows, ignore_index=True)
+
+
+def _specialization_terciles(panel: pd.DataFrame) -> pd.DataFrame:
+    annual_specialization = panel.loc[
+        panel["net_loans_volume"].gt(0),
+        ["CERT", "production_ag_volume", "farmland_ag_volume", "net_loans_volume"],
+    ].copy()
+    annual_specialization["ag_specialization"] = (
+        annual_specialization["production_ag_volume"]
+        + annual_specialization["farmland_ag_volume"]
+    ) / annual_specialization["net_loans_volume"]
+    bank_specialization = (
+        annual_specialization.groupby("CERT", as_index=False)["ag_specialization"]
+        .mean()
+        .dropna()
+    )
+    ranks = bank_specialization["ag_specialization"].rank(method="first")
+    bank_specialization["specialization_tercile"] = pd.qcut(
+        ranks, 3, labels=["Low", "Middle", "High"]
+    )
+    return bank_specialization
 
 
 def _figure2_results(panel: pd.DataFrame, bank_weather: pd.DataFrame) -> pd.DataFrame:
@@ -525,6 +853,50 @@ def _plot_figure2(results: pd.DataFrame, path: Path) -> None:
     plt.close(fig)
 
 
+def _plot_figure5(results: pd.DataFrame, path: Path) -> None:
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4.5), sharex=True)
+    for axis, term, title in zip(
+        axes,
+        ("gdd_10_30", "edd_30_60"),
+        ("Growing degree days", "Extreme degree days"),
+        strict=True,
+    ):
+        for lag, marker in ((1, "o"), (2, "s")):
+            data = (
+                results.loc[results["term"].eq(f"{term}_lag{lag}")]
+                .set_index("specialization_tercile")
+                .reindex(["Low", "Middle", "High"])
+            )
+            x = np.arange(len(data)) + (lag - 1.5) * 0.12
+            axis.errorbar(
+                x,
+                data["estimate"],
+                yerr=1.96 * data["std_error"],
+                marker=marker,
+                linestyle="none",
+                capsize=3,
+                label=f"Year t-{lag}",
+            )
+        axis.axhline(0, color="black", linewidth=0.8)
+        axis.set_title(title)
+        axis.set_xticks(range(3), ["Low", "Middle", "High"])
+        axis.set_xlabel("Agricultural specialization tercile")
+        axis.set_ylabel("Coefficient (basis points per degree day)")
+        axis.grid(axis="y", alpha=0.2)
+    axes[0].legend(frameon=False)
+    fig.suptitle("Agricultural specialization: weather coefficients by tercile")
+    fig.text(
+        0.5,
+        0.01,
+        "Coefficient heterogeneity only; daily temperature-bin responses are unavailable.",
+        ha="center",
+        fontsize=8,
+    )
+    fig.tight_layout(rect=(0, 0.04, 1, 0.95))
+    fig.savefig(path, dpi=220, bbox_inches="tight")
+    plt.close(fig)
+
+
 def _atomic_csv(frame: pd.DataFrame, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
@@ -543,35 +915,60 @@ def _atomic_csv(frame: pd.DataFrame, path: Path) -> None:
             temporary_path.unlink(missing_ok=True)
 
 
-def _skipped_panel_status() -> pd.DataFrame:
+def _skipped_panel_status(has_specialization_data: bool = False) -> pd.DataFrame:
+    if has_specialization_data:
+        figure5_status = {
+            "panel": "Figure 5",
+            "status": "Partial coefficient-based heterogeneity",
+            "missing_input": "Daily county temperature-bin exposure distributions",
+            "reason": (
+                "The local RIS inputs contain LNLSNET, allowing the FDIC "
+                "agricultural-specialization share to be calculated. The saved "
+                "weather data contain seasonal aggregates, not daily temperature "
+                "bins needed for the paper's marginal response functions."
+            ),
+            "available_alternative": (
+                "A lagged GDD/EDD coefficient comparison by bank-specialization "
+                "tercile is saved; it is not labeled as the paper's response function."
+            ),
+        }
+    else:
+        figure5_status = {
+            "panel": "Figure 5",
+            "status": "Skipped",
+            "missing_input": "FDIC annual net-loan denominator (LNLSNET)",
+            "reason": (
+                "The processed RIS panel does not include annual net loans, so "
+                "the FDIC agricultural-specialization share cannot be calculated."
+            ),
+            "available_alternative": "No specialization proxy is substituted.",
+        }
     return pd.DataFrame(
         [
             {
                 "panel": "Table 3",
-                "status": "Exact regional specification unavailable",
-                "missing_input": "County-to-USDA Climate Hub crosswalk",
+                "status": "Estimated; published N differs",
+                "missing_input": "",
                 "reason": (
-                    "The paper assigns different growing seasons to seven Climate "
-                    "Hubs. The saved jan_dec, jul_sep, and jan_mar bank exposures "
-                    "apply one season to the bank's entire footprint; no county "
-                    "crosswalk is present locally."
+                    "County FIPS prefixes assign Northwest counties to jan_dec, "
+                    "Southwest counties to jan_mar, and all other contiguous "
+                    "counties to jul_sep before bank aggregation. Local model "
+                    "sample counts differ from the published table."
                 ),
                 "available_alternative": (
-                    "Uniform whole-footprint season sensitivity is saved separately "
-                    "and is not labeled as Table 3."
+                    "Published coefficient, SE, and N comparisons are saved."
                 ),
             },
             {
                 "panel": "Table 4",
-                "status": "Exact regional specification unavailable",
-                "missing_input": "County-to-USDA Climate Hub crosswalk",
+                "status": "Estimated; published N differs",
+                "missing_input": "",
                 "reason": (
-                    "Table 4 uses the same Climate Hub-specific seasonal windows "
-                    "as Table 3. Uniform-season T-max estimates are saved separately."
+                    "County-level Climate Hub seasons match Table 3. Local model "
+                    "sample counts differ from the published table."
                 ),
                 "available_alternative": (
-                    "Uniform whole-footprint season sensitivity is saved separately "
-                    "and is not labeled as Table 4."
+                    "Published coefficient, SE, and N comparisons are saved."
                 ),
             },
             {
@@ -599,18 +996,7 @@ def _skipped_panel_status() -> pd.DataFrame:
                 ),
                 "available_alternative": "None; no region is approximated.",
             },
-            {
-                "panel": "Figure 5",
-                "status": "Skipped",
-                "missing_input": "FDIC agricultural-specialization measure",
-                "reason": (
-                    "The paper uses the FDIC specialization measure based on the "
-                    "share of net assets in agricultural loans. The local RIS panel "
-                    "has total assets and agricultural loan amounts but not the "
-                    "required net-loan denominator or official specialization field."
-                ),
-                "available_alternative": "None; no specialization proxy is substituted.",
-            },
+            figure5_status,
         ]
     )
 
@@ -625,13 +1011,22 @@ def main() -> None:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
 
+    table3, table4 = _climate_hub_table_results(panel, county_weather, weights)
     table3_sensitivity, table4_sensitivity = _season_sensitivity(
         panel, bank_weather, county_weather, weights
     )
     table5 = _table5_results(panel, bank_weather, weights)
     figure2 = _figure2_results(panel, bank_weather)
-    status = _skipped_panel_status()
+    has_specialization_data = {
+        "production_ag_volume",
+        "farmland_ag_volume",
+        "net_loans_volume",
+    }.issubset(panel.columns)
+    figure5 = _figure5_results(panel, bank_weather) if has_specialization_data else None
+    status = _skipped_panel_status(has_specialization_data)
 
+    _atomic_csv(table3, RESULTS_DIR / "table3_regional_seasons.csv")
+    _atomic_csv(table4, RESULTS_DIR / "table4_tmax_regional_seasons.csv")
     _atomic_csv(
         table3_sensitivity,
         RESULTS_DIR / "season_window_sensitivity.csv",
@@ -641,6 +1036,35 @@ def main() -> None:
     _atomic_csv(figure2, RESULTS_DIR / "figure2_lead_lag_coefficients.csv")
     _atomic_csv(status, RESULTS_DIR / "extended_replication_scope.csv")
     _plot_figure2(figure2, FIGURES_DIR / "figure2_lead_lag_coefficients.png")
+    if figure5 is not None:
+        _atomic_csv(
+            figure5,
+            RESULTS_DIR / "figure5_specialization_coefficients.csv",
+        )
+        _plot_figure5(figure5, FIGURES_DIR / "figure5_specialization.png")
+
+    for label, results in (("Table 3", table3), ("Table 4", table4)):
+        display = results.loc[
+            results["published_estimate"].notna(),
+            [
+                "model",
+                "term",
+                "estimate",
+                "std_error",
+                "published_estimate",
+                "published_std_error",
+                "published_stars",
+                "n",
+                "published_n",
+            ],
+        ]
+        print(f"\n{label}: published vs. replicated coefficients and SEs")
+        print(
+            display.to_string(
+                index=False,
+                float_format=lambda value: f"{value:.3f}",
+            )
+        )
 
     table5_display = table5.loc[
         table5["term"].isin(
@@ -670,7 +1094,8 @@ def main() -> None:
     print(status[["panel", "status", "missing_input"]].to_string(index=False))
     logging.info(
         "Saved uniform-season sensitivities, Table 5 estimates, the Figure 2 "
-        "coefficient diagnostic, and panel availability notes under %s",
+        "coefficient diagnostic, regional Tables 3-4, Figure 5 availability, "
+        "and panel availability notes under %s",
         RESULTS_DIR,
     )
 
