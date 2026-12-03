@@ -282,8 +282,14 @@ def _regression_predictors(lags: tuple[int, ...]) -> list[str]:
     predictors = []
     for lag in lags:
         suffix = "" if lag == 0 else f"_lag{lag}"
-        predictors.extend([f"edd_30_60{suffix}", f"gdd_10_30{suffix}"])
-    predictors.extend(["precipitation_mm", "precipitation_mm_sq"])
+        predictors.extend(
+            [
+                f"edd_30_60{suffix}",
+                f"gdd_10_30{suffix}",
+                f"precipitation_mm{suffix}",
+                f"precipitation_mm_sq{suffix}",
+            ]
+        )
     predictors.extend(f"year_spline_{index}" for index in range(1, SPLINE_DF))
     return predictors
 
@@ -294,7 +300,10 @@ def _estimate_specification(
     if model_number not in SPECIFICATION_LAGS:
         raise ValueError(f"Unknown Table 2 specification: {model_number}")
     model_data = panel.loc[panel["weather_complete"].eq(True)].copy()
-    model_data["precipitation_mm_sq"] = model_data["precipitation_mm"] ** 2
+    for lag in SPECIFICATION_LAGS[model_number]:
+        suffix = "" if lag == 0 else f"_lag{lag}"
+        precipitation = f"precipitation_mm{suffix}"
+        model_data[f"precipitation_mm_sq{suffix}"] = model_data[precipitation] ** 2
 
     predictors = _regression_predictors(SPECIFICATION_LAGS[model_number])
     required = [

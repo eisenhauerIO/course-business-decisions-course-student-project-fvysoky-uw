@@ -42,6 +42,16 @@ def test_weather_lags_join_by_calendar_year_across_gaps():
     assert lagged.loc[2021, "gdd_10_30_lag2"] == 10.0
 
 
+def test_regression_predictors_lag_precipitation_with_heat():
+    predictors = baseline_replication._regression_predictors((1, 2))
+
+    assert "precipitation_mm_lag1" in predictors
+    assert "precipitation_mm_sq_lag1" in predictors
+    assert "precipitation_mm_lag2" in predictors
+    assert "precipitation_mm_sq_lag2" in predictors
+    assert "precipitation_mm" not in predictors
+
+
 def test_winsorization_uses_one_raw_weather_complete_reference_sample():
     values = pd.Series([0.0, 1.0, 2.0, 3.0, 100.0, 10_000.0])
     reference_sample = pd.Series([True, True, True, True, True, False])
@@ -68,8 +78,10 @@ def test_regression_wrapper_fits_synthetic_bank_year_panel():
     panel["precipitation_mm"] = rng.normal(900, 100, len(panel))
     panel["gdd_10_30_lag1"] = rng.normal(1000, 100, len(panel))
     panel["edd_30_60_lag1"] = rng.normal(50, 10, len(panel))
+    panel["precipitation_mm_lag1"] = rng.normal(900, 100, len(panel))
     panel["gdd_10_30_lag2"] = rng.normal(1000, 100, len(panel))
     panel["edd_30_60_lag2"] = rng.normal(50, 10, len(panel))
+    panel["precipitation_mm_lag2"] = rng.normal(900, 100, len(panel))
     panel["nonperforming_rate_bps"] = (
         0.02 * panel["gdd_10_30"]
         - 0.1 * panel["edd_30_60"]
@@ -79,9 +91,14 @@ def test_regression_wrapper_fits_synthetic_bank_year_panel():
     panel.loc[0, "weather_complete"] = False
     panel = baseline_replication._add_year_spline(panel)
 
-    estimates, observations = baseline_replication._estimate_specification(panel, 1)
+    estimates, observations = baseline_replication._estimate_specification(panel, 5)
 
     assert observations == len(panel) - 1
-    assert {"gdd_10_30", "edd_30_60"}.issubset(set(estimates["term"]))
+    assert {
+        "gdd_10_30_lag1",
+        "edd_30_60_lag2",
+        "precipitation_mm_lag1",
+        "precipitation_mm_sq_lag2",
+    }.issubset(set(estimates["term"]))
     assert estimates["estimate"].notna().all()
     assert estimates["std_error"].notna().all()
