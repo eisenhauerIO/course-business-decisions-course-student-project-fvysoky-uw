@@ -3,7 +3,7 @@
 
 # Heat Shocks and Agricultural Loan Repayment
 
-This ECON 482 / Business Decisions student project replicates and extends
+This ECON 481 (Data Science Computing for Economics) student project replicates and extends
 Jaromczyk, Ifft, and Ortiz-Bobea (2026), “Heat Shocks and Agricultural Loan
 Repayment.” The analysis studies whether extreme heat affects agricultural
 loan delinquency at U.S. banks, using annual FDIC bank reports, bank branch
