@@ -35,8 +35,9 @@ Run the numbered scripts in order when the required source data are available:
 6. `src/05_extended_replication.py` — estimate regional-season, maximum
    temperature, geographic concentration, and weather-dynamics results.
 7. `src/06_extensions.py` — estimate robustness checks for time controls,
-   exposure weights, and delinquency outcomes, then export tidy CSV results
-   to `results/`.
+   exposure weights, delinquency outcomes, survivorship, the pre/post-2001
+   ARPA split, future-weather leads, and precision bounds, then export tidy
+   CSV results to `results/`.
 
 ## Reproduce the results
 
@@ -51,7 +52,7 @@ pytest --nbmake project.ipynb
 # Run all unit tests plus the fast mock end-to-end pipeline test
 pytest
 
-# Or invoke the mock end-to-end pipeline directly
+# Or invoke the mock end-to-end pipeline directly; outputs stay isolated here
 python src/run_mock_e2e.py --output-dir /tmp/heat-shocks-mock
 ```
 

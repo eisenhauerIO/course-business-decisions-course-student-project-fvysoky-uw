@@ -274,6 +274,7 @@ def _fit_model(
     time_controls: str = "natural_cubic_spline",
     weighting: str = "w_ict",
     minimum_year: int | None = None,
+    solver: str = "scipy.linalg.solve",
 ) -> pd.DataFrame:
     if model_number not in SPECIFICATION_LAGS:
         raise ValueError(f"Unsupported baseline specification: {model_number}")
@@ -301,6 +302,7 @@ def _fit_model(
         vcov={"CRV1": "CERT + year"},
         fixef_rm="none",
         store_data=False,
+        solver=solver,
     )
     tidy = fit.tidy().copy()
     tidy.index.name = "term"
@@ -378,6 +380,358 @@ def _extension_c(panel: pd.DataFrame) -> pd.DataFrame:
         result["outcome_label"] = outcome_label
         results.append(result)
     return pd.concat(results, ignore_index=True)
+
+
+def _attach_future_weather(
+    panel: pd.DataFrame, weather: pd.DataFrame, max_lead: int = 2
+) -> pd.DataFrame:
+    result = panel.copy()
+    for lead in range(1, max_lead + 1):
+        source = weather.rename(
+            columns={
+                "year": "source_year",
+                **{
+                    column: f"{column}_lead{lead}"
+                    for column in weather.columns
+                    if column not in {"CERT", "year"}
+                },
+            }
+        ).copy()
+        source["year"] = source.pop("source_year") - lead
+        result = result.merge(
+            source,
+            on=["CERT", "year"],
+            how="left",
+            validate="one_to_one",
+        )
+    return result
+
+
+def _model5_sample(panel: pd.DataFrame) -> pd.DataFrame:
+    sample = _add_precipitation_squares(panel, SPECIFICATION_LAGS[5])
+    required = [
+        "nonperforming_rate_bps",
+        "CERT",
+        "year",
+        *_model_terms(SPECIFICATION_LAGS[5]),
+        *SPLINE_COLUMNS,
+    ]
+    return (
+        sample.loc[sample["weather_complete"].fillna(False)]
+        .dropna(subset=required)
+        .copy()
+    )
+
+
+def _extension_d_validity(
+    panel: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    heat_terms = {
+        f"{weather}_lag{lag}"
+        for weather in ("edd_30_60", "gdd_10_30")
+        for lag in (1, 2)
+    }
+    results = []
+
+    next_year = panel.loc[:, ["CERT", "year"]].copy()
+    next_year["year"] -= 1
+    next_year["present_next_year"] = True
+    attrition_panel = panel.merge(
+        next_year, on=["CERT", "year"], how="left", validate="one_to_one"
+    )
+    last_year = int(panel["year"].max())
+    attrition_panel["exits_next_year_pp"] = np.where(
+        attrition_panel["year"].lt(last_year),
+        attrition_panel["present_next_year"].isna().astype(float) * 100,
+        np.nan,
+    )
+    attrition_fit = _fit_model(
+        attrition_panel,
+        outcome="exits_next_year_pp",
+        model_number=5,
+    )
+    validity_columns = [
+        "check",
+        "period",
+        "term",
+        "estimate",
+        "std_error",
+        "p_value",
+        "outcome_units",
+        "n",
+    ]
+
+    def validity_rows(
+        estimates: pd.DataFrame,
+        *,
+        check: str,
+        period: str,
+        outcome_units: str,
+    ) -> pd.DataFrame:
+        rows = estimates.loc[estimates["term"].isin(heat_terms)].copy()
+        rows["check"] = check
+        rows["period"] = period
+        rows["outcome_units"] = outcome_units
+        return rows.loc[:, validity_columns]
+
+    results.append(
+        validity_rows(
+            attrition_fit,
+            check="Observed analysis-panel exit",
+            period=f"Full sample; t < {last_year}",
+            outcome_units="percentage points (100 x exit indicator)",
+        )
+    )
+
+    pre_2001_exists = panel["year"].lt(2001).any()
+    split_year = 2001 if pre_2001_exists else int(np.ceil(panel["year"].median()))
+    first_year = int(panel["year"].min())
+    final_year = int(panel["year"].max())
+    period_labels = (
+        (
+            f"Pre-ARPA ({first_year}-{split_year - 1})",
+            f"Post-ARPA ({split_year}-{final_year})",
+        )
+        if pre_2001_exists
+        else (
+            f"Pre-median ({first_year}-{split_year - 1})",
+            f"Post-median ({split_year}-{final_year})",
+        )
+    )
+    split_samples = (
+        panel.loc[panel["year"].lt(split_year)].copy(),
+        panel.loc[panel["year"].ge(split_year)].copy(),
+    )
+    for sample, period in zip(split_samples, period_labels, strict=True):
+        fit = _fit_model(
+            sample,
+            outcome="nonperforming_rate_bps",
+            model_number=5,
+            solver="np.linalg.lstsq",
+        )
+        results.append(
+            validity_rows(
+                fit,
+                check="Pre/post-2000 ARPA period split",
+                period=period,
+                outcome_units="basis points",
+            )
+        )
+
+    split_sample = _model5_sample(panel)
+    split_sample["post_period"] = split_sample["year"].ge(split_year).astype(float)
+    weather_terms = _model_terms(SPECIFICATION_LAGS[5])
+    interaction_terms = []
+    for term in weather_terms:
+        interaction = f"post_x_{term}"
+        split_sample[interaction] = split_sample[term] * split_sample["post_period"]
+        interaction_terms.append(interaction)
+    formula = (
+        "nonperforming_rate_bps ~ "
+        f"{' + '.join([*weather_terms, 'post_period', *interaction_terms, *SPLINE_COLUMNS])} "
+        "| CERT"
+    )
+    split_sample["CERT"] = split_sample["CERT"].astype("category")
+    interaction_fit = pf.feols(
+        formula,
+        data=split_sample,
+        vcov={"CRV1": "CERT + year"},
+        fixef_rm="none",
+        store_data=False,
+    )
+    interaction_results = interaction_fit.tidy().copy()
+    interaction_results.index.name = "term"
+    interaction_results = interaction_results.reset_index().rename(
+        columns={
+            "Estimate": "estimate",
+            "Std. Error": "std_error",
+            "Pr(>|t|)": "p_value",
+        }
+    )
+    interaction_results = interaction_results.loc[
+        interaction_results["term"].str.startswith("post_x_")
+    ].copy()
+    interaction_results["term"] = interaction_results["term"].str.removeprefix(
+        "post_x_"
+    )
+    interaction_results["n"] = len(split_sample)
+    results.append(
+        validity_rows(
+            interaction_results,
+            check="Post-minus-pre interaction",
+            period=(
+                "Post-ARPA coefficient change"
+                if pre_2001_exists
+                else "Post-median coefficient change"
+            ),
+            outcome_units="basis points",
+        )
+    )
+
+    validity = pd.concat(results, ignore_index=True)
+    if (
+        validity.isna().any().any()
+        or not np.isfinite(validity[["estimate", "std_error", "p_value"]]).all().all()
+    ):
+        raise ValueError("Extension D validity estimates contain non-finite values.")
+
+    weather = panel.loc[:, ["CERT", "year", *WEATHER_COLUMNS]].copy()
+    placebo_panel = _attach_future_weather(panel, weather)
+    placebo_panel = _add_precipitation_squares(placebo_panel, (0, 1, 2))
+    for lead in (1, 2):
+        placebo_panel[f"precipitation_mm_sq_lead{lead}"] = (
+            placebo_panel[f"precipitation_mm_lead{lead}"] ** 2
+        )
+    lead_terms = [
+        f"{term}_lead{lead}"
+        for lead in (1, 2)
+        for term in ("edd_30_60", "gdd_10_30", "precipitation_mm")
+    ]
+    lead_terms.extend(f"precipitation_mm_sq_lead{lead}" for lead in (1, 2))
+    control_terms = _model_terms((0, 1, 2))
+    placebo_predictors = [*control_terms, *lead_terms, *SPLINE_COLUMNS]
+    placebo_panel = (
+        placebo_panel.loc[placebo_panel["weather_complete"].fillna(False)]
+        .dropna(
+            subset=[
+                "nonperforming_rate_bps",
+                "CERT",
+                "year",
+                *placebo_predictors,
+            ]
+        )
+        .copy()
+    )
+    placebo_panel["CERT"] = placebo_panel["CERT"].astype("category")
+    placebo_fit = pf.feols(
+        f"nonperforming_rate_bps ~ {' + '.join(placebo_predictors)} | CERT",
+        data=placebo_panel,
+        vcov={"CRV1": "CERT + year"},
+        fixef_rm="none",
+        store_data=False,
+    )
+    coefficient_names = list(placebo_fit.coef().index)
+    tested_terms = [
+        f"{weather}_lead{lead}"
+        for lead in (1, 2)
+        for weather in ("edd_30_60", "gdd_10_30")
+    ]
+    missing_terms = set(tested_terms) - set(coefficient_names)
+    if missing_terms:
+        raise ValueError(
+            f"Placebo regression is missing lead coefficients: {sorted(missing_terms)}"
+        )
+    restriction = np.zeros((len(tested_terms), len(coefficient_names)))
+    for row_index, term in enumerate(tested_terms):
+        restriction[row_index, coefficient_names.index(term)] = 1
+    placebo_test = placebo_fit.wald_test(
+        R=restriction,
+        q=np.zeros(len(tested_terms)),
+        distribution="chi2",
+    )
+    placebo = pd.DataFrame(
+        [
+            {
+                "test": "Joint future-weather leads",
+                "null_hypothesis": "EDD and GDD leads at t+1 and t+2 are jointly zero",
+                "statistic_type": "Wald chi-square",
+                "statistic": placebo_test.stat,
+                "degrees_of_freedom": placebo_test.df1,
+                "p_value": placebo_test.pvalue,
+                "n": len(placebo_panel),
+                "tested_terms": "; ".join(tested_terms),
+            }
+        ]
+    )
+    if not np.isfinite(placebo[["statistic", "p_value"]]).all().all():
+        raise ValueError("Extension D placebo test contains non-finite values.")
+
+    return validity, placebo
+
+
+def _extension_d_precision(
+    panel: pd.DataFrame,
+    weights: pd.DataFrame,
+    results_dir: Path,
+) -> pd.DataFrame:
+    table2_path = results_dir / "table2_replication.csv"
+    table5_path = results_dir / "table5_geographic_concentration.csv"
+    missing = [path for path in (table2_path, table5_path) if not path.exists()]
+    if missing:
+        raise FileNotFoundError(
+            "Missing baseline precision inputs: " + ", ".join(map(str, missing))
+        )
+    table2 = pd.read_csv(table2_path)
+    table5 = pd.read_csv(table5_path)
+    heat_terms = {
+        f"{weather}_lag{lag}"
+        for weather in ("edd_30_60", "gdd_10_30")
+        for lag in (1, 2)
+    }
+    baseline = table2.loc[
+        table2["model"].eq(5) & table2["term"].isin(heat_terms)
+    ].copy()
+    single_county = table5.loc[
+        table5["group"].eq("one_county") & table5["term"].isin(heat_terms)
+    ].copy()
+    baseline["source"] = "Baseline Model 5"
+    single_county["source"] = "Table 5: single-county banks"
+    source_results = pd.concat([baseline, single_county], ignore_index=True)
+    expected_count = 2 * len(heat_terms)
+    if len(source_results) != expected_count:
+        raise ValueError(
+            "Expected baseline Model 5 and single-county estimates for all "
+            "lagged EDD/GDD terms."
+        )
+
+    baseline_sample = _model5_sample(panel)
+    county_counts = (
+        weights.groupby(["CERT", "year"])["fips"].nunique().groupby("CERT").mean()
+    )
+    one_county_banks = county_counts.index[county_counts.eq(1)]
+    single_county_sample = _model5_sample(
+        panel.loc[panel["CERT"].isin(one_county_banks)].copy()
+    )
+    precision_rows = []
+    for row in source_results.itertuples(index=False):
+        sample = (
+            baseline_sample
+            if row.source == "Baseline Model 5"
+            else single_county_sample
+        )
+        weather_sd = float(sample[row.term].std(ddof=1))
+        estimate = float(row.estimate)
+        std_error = float(row.std_error)
+        if (
+            not np.isfinite([weather_sd, estimate, std_error]).all()
+            or weather_sd <= 0
+            or std_error < 0
+        ):
+            raise ValueError(f"Invalid precision inputs for {row.source}, {row.term}.")
+        upper_95 = estimate + 1.96 * std_error
+        mde_80 = 2.8 * std_error
+        precision_rows.append(
+            {
+                "source": row.source,
+                "term": row.term,
+                "weather_measure": "EDD" if row.term.startswith("edd_") else "GDD",
+                "lag": int(row.term[-1]),
+                "estimate_bp_per_degree_day": estimate,
+                "std_error_bp_per_degree_day": std_error,
+                "upper_95_ci_bp_per_degree_day": upper_95,
+                "mde_80_power_bp_per_degree_day": mde_80,
+                "weather_sd_degree_days": weather_sd,
+                "estimate_bp_per_1sd": estimate * weather_sd,
+                "upper_95_ci_bp_per_1sd": upper_95 * weather_sd,
+                "mde_80_power_bp_per_1sd": mde_80 * weather_sd,
+                "n": int(row.n),
+            }
+        )
+    precision = pd.DataFrame(precision_rows)
+    numeric = precision.select_dtypes(include="number")
+    if not np.isfinite(numeric.to_numpy()).all():
+        raise ValueError("Extension D precision bounds contain non-finite values.")
+    return precision
 
 
 def _atomic_csv(frame: pd.DataFrame, path: Path) -> None:
@@ -488,11 +842,18 @@ def main() -> None:
     extension_a = _extension_a(panel)
     extension_b = _extension_b(panel, weights, county_weather)
     extension_c = _extension_c(panel)
+    extension_d_validity, extension_d_placebo = _extension_d_validity(panel)
+    extension_d_precision = _extension_d_precision(
+        panel, weights, PROCESSED_RESULTS_DIR
+    )
 
     extension_paths = {
         "extension_a_time_controls.csv": extension_a,
         "extension_b_exposure_weights.csv": extension_b,
         "extension_c_delinquency_margins.csv": extension_c,
+        "extension_d_validity_and_mechanisms.csv": extension_d_validity,
+        "extension_d_placebo_lead_test.csv": extension_d_placebo,
+        "extension_d_precision_bounds.csv": extension_d_precision,
     }
     for filename, result in extension_paths.items():
         _atomic_csv(result, PROCESSED_RESULTS_DIR / filename)
@@ -500,7 +861,7 @@ def main() -> None:
     exported = _export_csv_results(PROCESSED_RESULTS_DIR, TRACKED_RESULTS_DIR)
     _print_extension_summary(extension_a, extension_b, extension_c)
     logging.info(
-        "Wrote three extension tables to %s and exported %s CSV result files to %s",
+        "Wrote six extension tables to %s and exported %s CSV result files to %s",
         PROCESSED_RESULTS_DIR,
         len(exported),
         TRACKED_RESULTS_DIR,

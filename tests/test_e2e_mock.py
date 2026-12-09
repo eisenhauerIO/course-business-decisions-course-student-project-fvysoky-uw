@@ -16,6 +16,9 @@ EXPECTED_CSVS = {
     "extension_a_time_controls.csv",
     "extension_b_exposure_weights.csv",
     "extension_c_delinquency_margins.csv",
+    "extension_d_placebo_lead_test.csv",
+    "extension_d_precision_bounds.csv",
+    "extension_d_validity_and_mechanisms.csv",
     "figure2_lead_lag_coefficients.csv",
     "figure5_specialization_coefficients.csv",
     "season_window_sensitivity.csv",
@@ -29,6 +32,8 @@ EXPECTED_CSVS = {
 ESTIMATE_CSVS = EXPECTED_CSVS - {
     "extended_replication_scope.csv",
     "table1_summary.csv",
+    "extension_d_placebo_lead_test.csv",
+    "extension_d_precision_bounds.csv",
 }
 REQUIRED_COLUMNS = {
     "extended_replication_scope.csv": {"panel", "status", "missing_input"},
@@ -45,6 +50,38 @@ REQUIRED_COLUMNS = {
         "estimate",
         "std_error",
         "outcome_label",
+        "n",
+    },
+    "extension_d_validity_and_mechanisms.csv": {
+        "check",
+        "period",
+        "term",
+        "estimate",
+        "std_error",
+        "p_value",
+        "outcome_units",
+        "n",
+    },
+    "extension_d_placebo_lead_test.csv": {
+        "test",
+        "null_hypothesis",
+        "statistic_type",
+        "statistic",
+        "degrees_of_freedom",
+        "p_value",
+        "n",
+        "tested_terms",
+    },
+    "extension_d_precision_bounds.csv": {
+        "source",
+        "term",
+        "estimate_bp_per_degree_day",
+        "upper_95_ci_bp_per_degree_day",
+        "mde_80_power_bp_per_degree_day",
+        "weather_sd_degree_days",
+        "estimate_bp_per_1sd",
+        "upper_95_ci_bp_per_1sd",
+        "mde_80_power_bp_per_1sd",
         "n",
     },
     "figure2_lead_lag_coefficients.csv": {
@@ -122,8 +159,39 @@ def test_mock_pipeline_and_notebook_execute(tmp_path, monkeypatch):
         assert np.isfinite(estimates[["estimate", "std_error"]].to_numpy()).all(), (
             filename
         )
+    validity = pd.read_csv(csv_paths["extension_d_validity_and_mechanisms.csv"])
+    assert {
+        "Observed analysis-panel exit",
+        "Pre/post-2000 ARPA period split",
+        "Post-minus-pre interaction",
+    }.issubset(set(validity["check"]))
 
     monkeypatch.setenv("RESULTS_DIR", str(results_dir))
+    validity = pd.read_csv(csv_paths["extension_d_validity_and_mechanisms.csv"])
+    assert validity.notna().all().all()
+    precision = pd.read_csv(csv_paths["extension_d_precision_bounds.csv"])
+    assert precision.notna().all().all()
+    assert np.isfinite(precision.select_dtypes(include="number").to_numpy()).all()
+    np.testing.assert_allclose(
+        precision["mde_80_power_bp_per_degree_day"],
+        2.8 * precision["std_error_bp_per_degree_day"],
+    )
+    np.testing.assert_allclose(
+        precision["upper_95_ci_bp_per_degree_day"],
+        precision["estimate_bp_per_degree_day"]
+        + 1.96 * precision["std_error_bp_per_degree_day"],
+    )
+    np.testing.assert_allclose(
+        precision["mde_80_power_bp_per_1sd"],
+        2.8
+        * precision["std_error_bp_per_degree_day"]
+        * precision["weather_sd_degree_days"],
+    )
+    placebo = pd.read_csv(csv_paths["extension_d_placebo_lead_test.csv"])
+    assert placebo.notna().all().all()
+    assert np.isfinite(placebo.select_dtypes(include="number").to_numpy()).all()
+    assert placebo.loc[0, "degrees_of_freedom"] == 4
+
     notebook = nbformat.read(ROOT / "project.ipynb", as_version=4)
     NotebookClient(
         notebook,
