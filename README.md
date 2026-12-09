@@ -38,26 +38,23 @@ Run the numbered scripts in order when the required source data are available:
    exposure weights, and delinquency outcomes, then export tidy CSV results
    to `results/`.
 
-The upstream stages require the source data and configured geospatial
-dependencies listed in [`environment.yml`](environment.yml). They are not
-run by the notebook workflow.
-
 ## Reproduce the results
 
-Notebook execution uses the archived empirical CSVs in `results/` by default.
-Run `python src/run_mock_e2e.py --output-dir /tmp/heat-shocks-mock` to execute
-the full pipeline using the small tracked synthetic inputs in `data/mock/`.
-Mock data validates end-to-end code execution; it does not reproduce the
-empirical findings.
+The full empirical pipeline requires the raw FDIC, BEA, NLCD, and PRISM source files (not tracked in Git due to size) and the dependencies in [`environment.yml`](environment.yml). By default, `project.ipynb` renders from the archived empirical CSVs in `results/`. GitHub Actions validates the full codebase end-to-end using the small tracked synthetic inputs in `data/mock/` (which verify code execution rather than reproducing empirical findings).
 
-## Reproduce the notebook
-
-Create the project environment with Micromamba from `environment.yml`, then
-run:
+Create the project environment with Micromamba from `environment.yml`, then run:
 
 ```bash
+# Execute the report notebook against archived empirical results
 pytest --nbmake project.ipynb
+
+# Run all unit tests plus the fast mock end-to-end pipeline test
+pytest
+
+# Or invoke the mock end-to-end pipeline directly
+python src/run_mock_e2e.py --output-dir /tmp/heat-shocks-mock
 ```
+
 
 The notebook loads its tables from `results/*.csv` and creates comparison
 tables and figures in the notebook output. It does not read from
