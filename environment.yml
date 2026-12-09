@@ -10,7 +10,11 @@ dependencies:
   - matplotlib>=3.9
   - seaborn>=0.13
   - scipy>=1.14
+  - patsy
   - statsmodels>=0.14
+  - geopandas
+  - pyarrow
+  - rasterio
   # Development tools
   - jupyterlab
   - ipykernel
@@ -21,3 +25,4 @@ dependencies:
   - pip
   - pip:
       - nbmake
+      - pyfixest
