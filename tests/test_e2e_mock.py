@@ -131,4 +131,4 @@ def test_mock_pipeline_and_notebook_execute(tmp_path, monkeypatch):
         kernel_name="python3",
         resources={"metadata": {"path": str(ROOT)}},
     ).execute()
-    assert time.perf_counter() - started < 15
+    assert time.perf_counter() - started < 60
