@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import logging
 import re
 import tempfile
@@ -119,7 +120,7 @@ def _valid_contiguous_county(fips: pd.Series) -> pd.Series:
 
 
 def _find_bea_file() -> Path:
-    files = sorted(BEA_DIR.glob("CAGDP2*.csv"))
+    files = sorted(BEA_DIR.glob("CAGDP2*.csv*"))
     if len(files) != 1:
         raise FileNotFoundError(
             f"Expected exactly one CAGDP2 CSV under {BEA_DIR}, found {len(files)}."
@@ -181,7 +182,10 @@ def _clean_bea() -> pd.DataFrame:
 
 
 def _clean_sod_year(path: Path, year: int) -> pd.DataFrame:
-    frame = pd.read_parquet(path)
+    if path.name.lower().endswith((".csv", ".csv.gz")):
+        frame = pd.read_csv(path, dtype="string", encoding="latin-1")
+    else:
+        frame = pd.read_parquet(path)
     missing = set(SOD_COLUMNS) - set(frame.columns)
     if missing:
         raise ValueError(
@@ -245,9 +249,21 @@ def _clean_sod_year(path: Path, year: int) -> pd.DataFrame:
 def _load_sod() -> pd.DataFrame:
     annual_frames = []
     for year in range(SOD_START_YEAR, END_YEAR + 1):
-        path = SOD_DIR / f"sod_{year}.parquet"
+        compressed_csv_path = SOD_DIR / f"sod_{year}.csv.gz"
+        parquet_path = SOD_DIR / f"sod_{year}.parquet"
+        csv_path = SOD_DIR / f"sod_{year}.csv"
+        path = (
+            compressed_csv_path
+            if compressed_csv_path.exists()
+            else csv_path
+            if csv_path.exists()
+            else parquet_path
+        )
         if not path.exists():
-            raise FileNotFoundError(f"Missing annual SOD file: {path}")
+            raise FileNotFoundError(
+                f"Missing annual SOD file: expected {compressed_csv_path}, "
+                f"{csv_path}, or {parquet_path}"
+            )
         annual_frames.append(_clean_sod_year(path, year))
     return pd.concat(annual_frames, ignore_index=True)
 
@@ -353,6 +369,37 @@ def _save_parquet(frame: pd.DataFrame, path: Path) -> None:
 
 
 def main() -> None:
+    global BEA_DIR, GDP_END_YEAR, GDP_START_YEAR, OUTPUT_DIR
+    global RIS_PATH, SOD_DIR, SOD_START_YEAR, START_YEAR, END_YEAR
+    global WEIGHTS_PATH, GDP_PATH
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bea-dir", type=Path, default=BEA_DIR)
+    parser.add_argument("--sod-dir", type=Path, default=SOD_DIR)
+    parser.add_argument("--ris-path", type=Path, default=RIS_PATH)
+    parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR)
+    parser.add_argument("--start-year", type=int, default=START_YEAR)
+    parser.add_argument("--sod-start-year", type=int, default=SOD_START_YEAR)
+    parser.add_argument("--end-year", type=int, default=END_YEAR)
+    parser.add_argument("--gdp-start-year", type=int, default=GDP_START_YEAR)
+    parser.add_argument("--gdp-end-year", type=int, default=GDP_END_YEAR)
+    args = parser.parse_args()
+    if not args.start_year <= args.sod_start_year <= args.end_year:
+        parser.error("Years must satisfy start-year <= sod-start-year <= end-year.")
+    if args.gdp_start_year > args.gdp_end_year:
+        parser.error("--gdp-start-year must be no later than --gdp-end-year.")
+    BEA_DIR = args.bea_dir
+    SOD_DIR = args.sod_dir
+    RIS_PATH = args.ris_path
+    OUTPUT_DIR = args.output_dir
+    START_YEAR = args.start_year
+    SOD_START_YEAR = args.sod_start_year
+    END_YEAR = args.end_year
+    GDP_START_YEAR = args.gdp_start_year
+    GDP_END_YEAR = args.gdp_end_year
+    WEIGHTS_PATH = OUTPUT_DIR / "bank_county_weights_1990_2019.parquet"
+    GDP_PATH = OUTPUT_DIR / "bea_county_ag_gdp.parquet"
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",

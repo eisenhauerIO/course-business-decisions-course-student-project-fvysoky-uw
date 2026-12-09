@@ -20,11 +20,16 @@ jobs:
         with:
           environment-file: environment.yml
 
-      - name: Lint with ruff
+      - name: Lint and format with ruff
         shell: micromamba-shell {0}
         run: |
           ruff check .
           ruff format --check .
+
+      - name: Run unit and mock end-to-end tests
+        shell: micromamba-shell {0}
+        run: |
+          pytest
 
       - name: Run notebook
         shell: micromamba-shell {0}

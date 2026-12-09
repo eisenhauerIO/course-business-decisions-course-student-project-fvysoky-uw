@@ -815,11 +815,20 @@ def _combine_years(
 
 
 def main() -> None:
+    global COUNTY_ZIP_PATH, DEFAULT_NLCD_PATH, OUTPUT_DIR, RAW_DIR, WEIGHTS_PATH
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--start-year", type=int, default=START_YEAR)
     parser.add_argument("--end-year", type=int, default=END_YEAR)
     parser.add_argument("--nlcd-path", type=Path, default=DEFAULT_NLCD_PATH)
     parser.add_argument("--weights-path", type=Path, default=WEIGHTS_PATH)
+    parser.add_argument("--raw-dir", type=Path, default=RAW_DIR)
+    parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR)
+    parser.add_argument(
+        "--mock-monthly-path",
+        type=Path,
+        help="Use prepared county-monthly weather rather than downloading PRISM.",
+    )
     parser.add_argument(
         "--force",
         action="store_true",
@@ -828,12 +837,66 @@ def main() -> None:
     args = parser.parse_args()
     if not START_YEAR <= args.start_year <= args.end_year <= END_YEAR:
         parser.error(f"Year range must be within {START_YEAR}-{END_YEAR}.")
+    RAW_DIR = args.raw_dir
+    OUTPUT_DIR = args.output_dir
+    WEIGHTS_PATH = args.weights_path
+    DEFAULT_NLCD_PATH = args.nlcd_path
+    COUNTY_ZIP_PATH = RAW_DIR / "tl_2019_us_county.zip"
 
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
         datefmt="%H:%M:%S",
     )
+    if args.mock_monthly_path is not None:
+        weights = _load_weights(args.weights_path)
+        monthly = pd.read_csv(args.mock_monthly_path, dtype={"fips": "string"})
+        required = {
+            "fips",
+            "year",
+            "month",
+            "ag_grid_cells",
+            "precipitation_mm",
+            "gdd_10_30",
+            "edd_30_60",
+            "tmax_mean_c",
+            "tmax_valid_cell_days",
+            "temperature_valid_days",
+        }
+        missing = required - set(monthly.columns)
+        if missing:
+            raise ValueError(
+                f"Mock monthly weather is missing columns: {sorted(missing)}"
+            )
+        monthly["year"] = pd.to_numeric(monthly["year"], errors="raise").astype(int)
+        monthly["month"] = pd.to_numeric(monthly["month"], errors="raise").astype(int)
+        monthly["fips"] = _normalize_fips(monthly["fips"])
+        if monthly.duplicated(["fips", "year", "month"]).any():
+            raise ValueError("Mock monthly weather contains duplicate county-months.")
+        expected_years = set(range(args.start_year, args.end_year + 1))
+        if set(monthly["year"]) != expected_years:
+            raise ValueError(
+                "Mock monthly weather years must exactly match the requested "
+                f"range {args.start_year}-{args.end_year}."
+            )
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        for year in range(args.start_year, args.end_year + 1):
+            year_monthly = monthly.loc[monthly["year"].eq(year)].copy()
+            seasonal = _aggregate_county_seasons(year_monthly)
+            bank_weather = _aggregate_bank_weather(seasonal, weights, year)
+            for frame, path in zip(
+                (year_monthly, seasonal, bank_weather),
+                _year_paths(year),
+                strict=True,
+            ):
+                _atomic_parquet(frame, path)
+        for path in _combine_years(
+            range(args.start_year, args.end_year + 1),
+            (args.start_year, args.end_year),
+        ):
+            logging.info("Saved mock weather %s", path)
+        return
+
     if not args.nlcd_path.exists():
         raise FileNotFoundError(
             f"Missing 2016 NLCD land-cover GeoTIFF: {args.nlcd_path}. "
