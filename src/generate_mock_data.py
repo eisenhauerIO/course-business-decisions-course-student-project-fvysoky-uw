@@ -16,6 +16,16 @@ OUTPUT_DIR = PROJECT_ROOT / "data" / "mock"
 START_YEAR = 1990
 END_YEAR = 2019
 BANK_COUNT = 40
+EXIT_YEARS = {
+    0: 2001,
+    5: 2005,
+    10: 2009,
+    15: 2012,
+    20: 2015,
+    25: 2017,
+    30: 2018,
+    35: 2019,
+}
 COUNTIES = (
     ("53001", "WA"),
     ("53003", "WA"),
@@ -80,6 +90,8 @@ def _write_ris_rows(output: io.TextIOWrapper, bank_year_shocks: np.ndarray) -> N
     writer.writeheader()
     for year in range(START_YEAR, END_YEAR + 1):
         for bank_index in range(BANK_COUNT):
+            if year > EXIT_YEARS.get(bank_index, END_YEAR):
+                continue
             cert = str(10_000 + bank_index)
             base_loans = (8_000 + bank_index * 430) * (1 + 0.012 * (year - START_YEAR))
             cycle = np.sin((year - START_YEAR) * 0.71 + bank_index * 0.37)
