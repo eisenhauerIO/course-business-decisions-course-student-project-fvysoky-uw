@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import logging
 import tempfile
 from pathlib import Path
@@ -475,6 +476,23 @@ def _print_comparisons(
 
 
 def main() -> None:
+    global OUTPUT_PATH, RESULTS_DIR, RIS_PATH, TABLE1_PATH, TABLE2_PATH, WEATHER_PATH
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--processed-dir", type=Path, default=PROJECT_ROOT / "data" / "processed"
+    )
+    parser.add_argument("--results-dir", type=Path, default=RESULTS_DIR)
+    args = parser.parse_args()
+    RIS_PATH = args.processed_dir / "fdic_ris_1990_2019.parquet"
+    WEATHER_PATH = (
+        args.processed_dir / "prism_weather" / "bank_weather_exposure_1990_2019.parquet"
+    )
+    OUTPUT_PATH = args.processed_dir / "analysis_panel_1990_2019.parquet"
+    RESULTS_DIR = args.results_dir
+    TABLE1_PATH = RESULTS_DIR / "table1_summary.csv"
+    TABLE2_PATH = RESULTS_DIR / "table2_replication.csv"
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",

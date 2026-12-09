@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
+import gzip
 import logging
 import sqlite3
 import tempfile
@@ -109,7 +111,8 @@ SUMMARY_VARIABLES = [
 
 
 def _period_year(path: Path) -> int | None:
-    period = path.stem[-4:]
+    stem = path.name.removesuffix(".gz").removesuffix(".CSV")
+    period = stem[-4:]
     if len(period) != 4 or not period.isdigit():
         return None
     year_suffix = int(period[:2])
@@ -119,7 +122,7 @@ def _period_year(path: Path) -> int | None:
 def _quarter_files() -> list[Path]:
     files = [
         path
-        for path in RAW_DIR.glob("ris*-csv/ris????/FTS*.CSV")
+        for path in RAW_DIR.glob("ris*-csv/ris????/FTS*.CSV*")
         if (year := _period_year(path)) is not None and START_YEAR <= year <= END_YEAR
     ]
     return sorted(files)
@@ -145,7 +148,8 @@ def _coalesce_status_fields(
 
 
 def _check_file_columns(path: Path) -> None:
-    with path.open("r", newline="", encoding="latin-1") as source:
+    open_file = gzip.open if path.suffix.lower() == ".gz" else Path.open
+    with open_file(path, "rt", newline="", encoding="latin-1") as source:
         header = set(next(csv.reader(source)))
     missing = RAW_COLUMNS - header
     if missing:
@@ -317,6 +321,21 @@ def _print_table1_summary(frame: pd.DataFrame) -> None:
 
 
 def main() -> None:
+    global END_YEAR, OUTPUT_PATH, RAW_DIR, START_YEAR
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--raw-dir", type=Path, default=RAW_DIR)
+    parser.add_argument("--output-path", type=Path, default=OUTPUT_PATH)
+    parser.add_argument("--start-year", type=int, default=START_YEAR)
+    parser.add_argument("--end-year", type=int, default=END_YEAR)
+    args = parser.parse_args()
+    if args.start_year > args.end_year:
+        parser.error("--start-year must be no later than --end-year.")
+    RAW_DIR = args.raw_dir
+    OUTPUT_PATH = args.output_path
+    START_YEAR = args.start_year
+    END_YEAR = args.end_year
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",

@@ -42,6 +42,14 @@ The upstream stages require the source data and configured geospatial
 dependencies listed in [`environment.yml`](environment.yml). They are not
 run by the notebook workflow.
 
+## Reproduce the results
+
+Notebook execution uses the archived empirical CSVs in `results/` by default.
+Run `python src/run_mock_e2e.py --output-dir /tmp/heat-shocks-mock` to execute
+the full pipeline using the small tracked synthetic inputs in `data/mock/`.
+Mock data validates end-to-end code execution; it does not reproduce the
+empirical findings.
+
 ## Reproduce the notebook
 
 Create the project environment with Micromamba from `environment.yml`, then

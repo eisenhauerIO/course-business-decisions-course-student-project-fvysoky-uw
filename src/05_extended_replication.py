@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import logging
 import tempfile
 from pathlib import Path
@@ -1002,6 +1003,27 @@ def _skipped_panel_status(has_specialization_data: bool = False) -> pd.DataFrame
 
 
 def main() -> None:
+    global ANALYSIS_PATH, BANK_WEATHER_PATH, COUNTY_WEATHER_PATH
+    global FIGURES_DIR, RESULTS_DIR, WEIGHTS_PATH
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--processed-dir", type=Path, default=PROCESSED_DIR)
+    parser.add_argument("--results-dir", type=Path, default=RESULTS_DIR)
+    parser.add_argument("--figures-dir", type=Path, default=FIGURES_DIR)
+    args = parser.parse_args()
+    ANALYSIS_PATH = args.processed_dir / "analysis_panel_1990_2019.parquet"
+    BANK_WEATHER_PATH = (
+        args.processed_dir / "prism_weather" / "bank_weather_exposure_1990_2019.parquet"
+    )
+    COUNTY_WEATHER_PATH = (
+        args.processed_dir
+        / "prism_weather"
+        / "county_weather_seasonal_1990_2019.parquet"
+    )
+    WEIGHTS_PATH = args.processed_dir / "bank_county_weights_1990_2019.parquet"
+    RESULTS_DIR = args.results_dir
+    FIGURES_DIR = args.figures_dir
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",

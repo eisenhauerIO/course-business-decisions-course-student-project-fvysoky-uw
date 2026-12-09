@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import logging
 import shutil
 import tempfile
@@ -457,6 +458,25 @@ def _print_extension_summary(
 
 
 def main() -> None:
+    global ANALYSIS_PATH, COUNTY_WEATHER_PATH, PROCESSED_DIR
+    global PROCESSED_RESULTS_DIR, TRACKED_RESULTS_DIR, WEIGHTS_PATH
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--processed-dir", type=Path, default=PROCESSED_DIR)
+    parser.add_argument(
+        "--processed-results-dir", type=Path, default=PROCESSED_RESULTS_DIR
+    )
+    parser.add_argument("--results-dir", type=Path, default=TRACKED_RESULTS_DIR)
+    args = parser.parse_args()
+    PROCESSED_DIR = args.processed_dir
+    ANALYSIS_PATH = PROCESSED_DIR / "analysis_panel_1990_2019.parquet"
+    WEIGHTS_PATH = PROCESSED_DIR / "bank_county_weights_1990_2019.parquet"
+    COUNTY_WEATHER_PATH = (
+        PROCESSED_DIR / "prism_weather" / "county_weather_seasonal_1990_2019.parquet"
+    )
+    PROCESSED_RESULTS_DIR = args.processed_results_dir
+    TRACKED_RESULTS_DIR = args.results_dir
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
