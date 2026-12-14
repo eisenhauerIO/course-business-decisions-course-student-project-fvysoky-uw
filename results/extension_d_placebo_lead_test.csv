@@ -1,0 +1,2 @@
+test,null_hypothesis,statistic_type,statistic,degrees_of_freedom,p_value,n,tested_terms
+Joint future-weather leads,EDD and GDD leads at t+1 and t+2 are jointly zero,Wald chi-square,10.24863656089141,4,0.036441361978808075,132955,edd_30_60_lead1; gdd_10_30_lead1; edd_30_60_lead2; gdd_10_30_lead2
